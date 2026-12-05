@@ -1,0 +1,187 @@
+# Every Drop Matters – Smart Water Distribution Network
+
+An interactive, full-stack smart-city command center modeling municipal water distribution networks with **Graph Data Structures**, real-time **Socket.IO** synchronization, **SQLite** persistence, and **React Flow** topology visualization (aligned with **UN SDG 6: Clean Water and Sanitation**).
+
+## Tech Stack
+
+- **Frontend:** React 18, Vite, Tailwind CSS, React Flow (`@xyflow/react`), Lucide React, Axios, React Router, Socket.IO Client
+- **Backend:** Node.js, Express.js, SQLite (`node:sqlite`), Socket.IO, CORS, dotenv
+- **Graph Algorithms:** Dynamic Adjacency Lists, Breadth-First Search (BFS), Depth-First Search (DFS), Dijkstra's Algorithm (Min-Heap Priority Queue), Connected Component Analysis
+
+## Project Structure
+
+```
+every-drop-matters/
+├── Dockerfile.frontend
+├── Dockerfile.backend
+├── docker-compose.yml
+├── .dockerignore
+├── .env.example
+├── backend/
+│   ├── src/
+│   │   ├── algorithms/       # bfs.js, dfs.js, dijkstra.js
+│   │   ├── config/           # database.js (SQLite schema & connection)
+│   │   ├── controllers/      # nodeController, pipelineController, simulationController, analyticsController
+│   │   ├── middleware/       # errorHandler.js
+│   │   ├── routes/           # REST API route definitions
+│   │   ├── services/         # graphService, simulationService, routeService, analyticsService
+│   │   ├── socket/           # socketHandler.js
+│   │   ├── utils/            # seedDatabase.js (12 nodes, 17 pipelines default network)
+│   │   ├── app.js
+│   │   └── server.js
+│   └── tests/                # Unit & API integration tests
+└── frontend/
+    ├── nginx.conf            # React Router fallback and /api + /socket.io proxy
+    └── src/
+        ├── components/       # React Flow custom nodes/edges, charts, dashboard layout
+        ├── context/          # Real-time Socket.IO NetworkContext
+        ├── pages/            # Landing, Overview, Visualization, Pipelines, Nodes, Simulation, Routes, Analytics, Settings
+        └── services/         # Axios REST API client
+```
+
+## Running Locally
+
+### 1. Start the Backend API + Socket.IO Server
+```bash
+cd backend
+npm install
+npm test
+npm start
+```
+The API runs on `http://localhost:5000` and automatically initializes & seeds `backend/data/water_network.sqlite`.
+
+### 2. Start the Frontend Dashboard
+```bash
+cd frontend
+npm install
+npm run dev
+```
+Open `http://localhost:5173` in your browser.
+
+The Vite dev server proxies `/api` and `/socket.io` to `http://localhost:5000`. `frontend/.env` may set `VITE_API_URL=http://localhost:5000` for that local workflow. The Docker image is built with an empty `VITE_API_URL`, so the browser talks to Nginx on the same origin instead.
+
+## Docker
+
+Two images run together: Nginx serves the React app and proxies API plus Socket.IO traffic, and the Node process serves the API with SQLite on a named volume. The frontend container reaches the API at `http://backend:5000` over the Compose network. The browser never needs that address.
+
+```
+Browser  →  localhost:3000 (Nginx)
+              ├─ /              React app
+              ├─ /api/          proxy → backend:5000
+              └─ /socket.io/    WebSocket + polling proxy → backend:5000
+
+Browser  →  localhost:5000      API and health check directly
+
+backend container
+  Node runs as user "node"
+  SQLite file: /data/water_network.sqlite
+  named volume: every-drop-matters-sqlite
+```
+
+### Build and run
+
+From the project root:
+
+```bash
+docker compose up --build
+```
+
+### Stop containers
+
+```bash
+docker compose down
+```
+
+This removes the containers and the Compose network. The named volume, and the SQLite file inside it, remain.
+
+### Stop and remove volumes
+
+```bash
+docker compose down -v
+```
+
+This deletes the `every-drop-matters-sqlite` volume. The SQLite database is removed with it. The next `docker compose up` creates a new database and seeds the sample network again.
+
+### Access the application
+
+- Frontend: http://localhost:3000
+- Backend: http://localhost:5000
+
+### Rebuild containers
+
+Rebuild both images and recreate the containers:
+
+```bash
+docker compose up --build
+```
+
+Rebuild one service:
+
+```bash
+docker compose build backend
+docker compose up -d backend
+```
+
+```bash
+docker compose build frontend
+docker compose up -d frontend
+```
+
+A rebuild does not delete the SQLite volume.
+
+### View container logs
+
+```bash
+docker compose logs -f
+docker compose logs -f backend
+docker compose logs -f frontend
+```
+
+### Restart individual services
+
+```bash
+docker compose restart backend
+docker compose restart frontend
+```
+
+Restarting the backend keeps the volume mounted, so the database file stays in place.
+
+### Verify backend health
+
+Direct API:
+
+```bash
+curl http://localhost:5000/api/health
+```
+
+Through the Nginx proxy, which is the same path the dashboard uses:
+
+```bash
+curl http://localhost:3000/api/health
+```
+
+A healthy response has `"status": "OK"`. Compose also runs a container health check against `/api/health` before it starts the frontend.
+
+Socket.IO through Nginx (Engine.IO polling handshake):
+
+```bash
+curl "http://localhost:3000/socket.io/?EIO=4&transport=polling"
+```
+
+A successful handshake starts with `0{` and includes a socket id. The dashboard header shows **Live Sync** when the WebSocket connection is up.
+
+### Persistent SQLite storage
+
+The backend image stores the database at `/data/water_network.sqlite`. Compose mounts the named volume `every-drop-matters-sqlite` at `/data`, so the database, WAL, and shared-memory files survive container restarts, `docker compose restart`, and `docker compose down`.
+
+On first start the API creates the schema and seeds the sample network when the database is empty. Later starts open the existing file.
+
+The entrypoint creates `/data` if needed and gives the `node` user ownership before the server starts, so SQLite can write the file.
+
+Inspect the file from a running backend container:
+
+```bash
+docker compose exec backend ls -l /data
+```
+
+`docker compose down -v` is the command that deletes this data.

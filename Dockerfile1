@@ -1,0 +1,30 @@
+# Production image for the Every Drop Matters dashboard.
+# Stage 1 builds the Vite app. Stage 2 serves it with Nginx and proxies
+# /api and /socket.io to the backend service on the Compose network.
+
+FROM node:24-alpine AS build
+
+WORKDIR /app
+
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+
+COPY frontend/ ./
+# Local dev env points the browser at localhost:5000. Drop it so the
+# production bundle uses same-origin /api and Socket.IO through Nginx.
+RUN rm -f .env .env.local .env.development .env.production .env.development.local .env.production.local
+ENV VITE_API_URL=
+
+RUN npm run build
+
+FROM nginx:stable-alpine
+
+COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/dist /usr/share/nginx/html
+
+EXPOSE 80
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget -q -O /dev/null http://127.0.0.1/ || exit 1
+
+CMD ["nginx", "-g", "daemon off;"]
